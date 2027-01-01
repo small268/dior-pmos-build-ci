@@ -61,7 +61,7 @@ jobs:
       - name: 3. 拉取 pmbootstrap 源码
         run: |
           git clone --depth=1 \
-            https://gitlab.postmarketos.org/postMarketOS/pmbootstrap.git \
+            https://gitlab.nura.eco/nura/pmbootstrap.git \
             "$GITHUB_WORKSPACE/pmbootstrap"
           python3 "$PMB" --version
 
@@ -69,7 +69,7 @@ jobs:
         run: |
           mkdir -p "$(dirname "$PMAPORTS")"
           git clone --depth=1 --branch main \
-            https://gitlab.postmarketos.org/postMarketOS/pmaports.git "$PMAPORTS"
+            https://gitlab.nura.eco/nura/pmaports.git "$PMAPORTS"
           echo "--- pmaports 最新提交 ---"
           git -C "$PMAPORTS" log --oneline -1
           echo "--- channels.cfg 关键行 ---"

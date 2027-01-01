@@ -54,7 +54,7 @@ jobs:
       - name: 2. 安装 qemu-user-static（armv7 chroot 依赖它做指令翻译）
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
+          sudo apt-get install -y -qq qemu-user qemu-user-binfmt
           echo "--- 已注册的 binfmt ---"
           ls /proc/sys/fs/binfmt_misc/ | grep -i arm || echo "(Ubuntu 未注册，pmbootstrap 会自己注册)"
 

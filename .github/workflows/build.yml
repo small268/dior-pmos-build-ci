@@ -1,0 +1,151 @@
+name: Build postmarketOS for xiaomi-dior
+
+# 触发方式：
+#   1) 网页上点 "Run workflow" 手动触发（可以选 UI 形态）
+#   2) 推送到 main 分支时自动触发
+on:
+  workflow_dispatch:
+    inputs:
+      ui:
+        description: "系统形态：console=纯命令行（推荐）/ none=最小系统 / xfce4=图形桌面"
+        required: false
+        default: "console"
+        type: choice
+        options:
+          - console
+          - none
+          - xfce4
+      extra_space:
+        description: "rootfs 额外预留空间（MB），留给以后装软件"
+        required: false
+        default: "1024"
+  push:
+    branches: [main]
+
+# 同一时间只跑一个构建，避免抢占
+concurrency:
+  group: build-dior
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # GitHub 单个任务硬上限 6 小时，这里留一点余量
+    timeout-minutes: 350
+
+    env:
+      PMB: ${{ github.workspace }}/pmbootstrap/pmbootstrap.py
+      PMAPORTS: /home/runner/.local/var/pmbootstrap/cache_git/pmaports
+      WORKDIR: /home/runner/.local/var/pmbootstrap
+      EXPORT_DIR: /tmp/postmarketOS-export
+      OUT_DIR: /tmp/pmos-out
+      PMOS_UI: ${{ inputs.ui || 'console' }}
+      PMOS_EXTRA_SPACE: ${{ inputs.extra_space || '1024' }}
+      PMOS_PASSWORD: "DiorPmos-WrVk7aFzsb"
+
+    steps:
+      - name: 1. 释放磁盘空间
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      "$AGENT_TOOLSDIRECTORY"
+          df -h /
+
+      - name: 2. 安装 qemu-user-static（armv7 chroot 依赖它做指令翻译）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static
+          echo "--- 已注册的 binfmt ---"
+          ls /proc/sys/fs/binfmt_misc/ | grep -i arm || echo "(Ubuntu 未注册，pmbootstrap 会自己注册)"
+
+      - name: 3. 拉取 pmbootstrap 源码
+        run: |
+          git clone --depth=1 \
+            https://gitlab.postmarketos.org/postMarketOS/pmbootstrap.git \
+            "$GITHUB_WORKSPACE/pmbootstrap"
+          python3 "$PMB" --version
+
+      - name: 4. 拉取 pmaports（edge 通道对应 main 分支）
+        run: |
+          mkdir -p "$(dirname "$PMAPORTS")"
+          git clone --depth=1 --branch main \
+            https://gitlab.postmarketos.org/postMarketOS/pmaports.git "$PMAPORTS"
+          echo "--- pmaports 最新提交 ---"
+          git -C "$PMAPORTS" log --oneline -1
+          echo "--- channels.cfg 关键行 ---"
+          grep -E '^(recommended|branch_pmaports|mirrordir_alpine)=' "$PMAPORTS/channels.cfg"
+
+      - name: 5. 把 dior 的三个归档包移回 device/testing 并去掉归档标记
+        run: |
+          set -eux
+          for p in device-xiaomi-dior linux-xiaomi-dior firmware-xiaomi-dior; do
+            if [ -d "$PMAPORTS/device/archived/$p" ]; then
+              mv "$PMAPORTS/device/archived/$p" "$PMAPORTS/device/testing/$p"
+            fi
+          done
+          # 去掉首行的 "# Archived: unmaintained"，否则会被当成已归档设备
+          sed -i '/^# Archived:/d' "$PMAPORTS/device/testing/device-xiaomi-dior/APKBUILD"
+          sed -i '/^# Archived:/d' "$PMAPORTS/device/testing/linux-xiaomi-dior/APKBUILD"
+          sed -i '/^# Archived:/d' "$PMAPORTS/device/testing/firmware-xiaomi-dior/APKBUILD"
+          # 提交一次保持工作区干净，pmbootstrap 内部会做 git 操作
+          git -C "$PMAPORTS" add -A
+          git -C "$PMAPORTS" -c user.email=ci@local -c user.name=ci \
+            commit -m "un-archive xiaomi-dior for local build" --no-gpg-sign
+          echo "--- device/testing 下的 dior 包 ---"
+          ls -d "$PMAPORTS"/device/testing/*dior*
+          echo "--- device-xiaomi-dior/APKBUILD 头部（不应再有 Archived）---"
+          head -3 "$PMAPORTS/device/testing/device-xiaomi-dior/APKBUILD"
+
+      - name: 6. 预写 pmbootstrap 配置（跳过交互式 init）
+        run: |
+          mkdir -p "$WORKDIR" "$HOME/.config"
+          cat > "$HOME/.config/pmbootstrap_v3.cfg" <<EOF
+          [pmbootstrap]
+          device = xiaomi-dior
+          ui = $PMOS_UI
+          user = user
+          hostname = dior
+          timezone = Asia/Shanghai
+          keymap = us
+          extra_packages = htop,tmux,nano,curl,git,rsync,lsof
+          extra_space = $PMOS_EXTRA_SPACE
+          EOF
+          cat "$HOME/.config/pmbootstrap_v3.cfg"
+          echo "--- 回读校验 ---"
+          echo "device = $(python3 "$PMB" config device)"
+          echo "ui     = $(python3 "$PMB" config ui)"
+
+      - name: 7. 构建镜像（--split 生成独立的 boot / rootfs 镜像）
+        run: |
+          python3 "$PMB" -y install --split --password "$PMOS_PASSWORD"
+
+      - name: 8. 导出镜像（解开符号链接，便于上传）
+        run: |
+          python3 "$PMB" export
+          echo "--- export 目录原始内容（符号链接）---"
+          ls -lh "$EXPORT_DIR"
+          # pmbootstrap export 生成的是软链接，这里解引用成真实文件
+          mkdir -p "$OUT_DIR"
+          cp -rL "$EXPORT_DIR"/. "$OUT_DIR"/
+          echo "--- 实际产物大小 ---"
+          du -h -d1 "$OUT_DIR"
+          ls -lh "$OUT_DIR"
+          df -h /tmp
+
+      - name: 9. 上传镜像产物
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmos-xiaomi-dior-images
+          path: ${{ env.OUT_DIR }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 10. 上传构建日志（无论成败都上传，方便排查）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmbootstrap-log
+          path: ${{ env.WORKDIR }}/log.txt
+          if-no-files-found: warn
+          retention-days: 14

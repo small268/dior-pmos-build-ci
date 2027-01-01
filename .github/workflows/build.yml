@@ -119,6 +119,8 @@ jobs:
 
       - name: 7. 构建镜像（--split 生成独立的 boot / rootfs 镜像）
         run: |
+          # firmware-xiaomi-dior has a stale binary index entry but is not installable; force-build it locally first
+          python3 "$PMB" build --force firmware-xiaomi-dior
           python3 "$PMB" -y install --split --password "$PMOS_PASSWORD"
 
       - name: 8. 导出镜像（解开符号链接，便于上传）

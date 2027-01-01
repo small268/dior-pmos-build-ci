@@ -99,6 +99,8 @@ jobs:
       - name: 6. 预写 pmbootstrap 配置（跳过交互式 init）
         run: |
           mkdir -p "$WORKDIR" "$HOME/.config"
+          # pmbootstrap 3.13+ requires a work folder version marker (work_version = 9)
+          echo 9 > "$WORKDIR/version"
           cat > "$HOME/.config/pmbootstrap_v3.cfg" <<EOF
           [pmbootstrap]
           device = xiaomi-dior

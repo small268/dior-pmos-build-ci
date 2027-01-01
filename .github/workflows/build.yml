@@ -87,6 +87,9 @@ jobs:
           sed -i '/^# Archived:/d' "$PMAPORTS/device/testing/device-xiaomi-dior/APKBUILD"
           sed -i '/^# Archived:/d' "$PMAPORTS/device/testing/linux-xiaomi-dior/APKBUILD"
           sed -i '/^# Archived:/d' "$PMAPORTS/device/testing/firmware-xiaomi-dior/APKBUILD"
+          # 3.4 内核无法启动 systemd（pmbootstrap: systemd 需要 Linux >= 5.4）
+          # mkinitfs 2.12 默认 zstd，旧内核只能解 gzip（CONFIG_RD_GZIP=y）
+          printf '\ndeviceinfo_initfs_compression="gzip"\n' >> "$PMAPORTS/device/testing/device-xiaomi-dior/deviceinfo"
           # 提交一次保持工作区干净，pmbootstrap 内部会做 git 操作
           git -C "$PMAPORTS" add -A
           git -C "$PMAPORTS" -c user.email=ci@local -c user.name=ci \
@@ -105,6 +108,7 @@ jobs:
           [pmbootstrap]
           device = xiaomi-dior
           ui = $PMOS_UI
+          service_manager = openrc
           user = user
           hostname = dior
           timezone = Asia/Shanghai
@@ -116,6 +120,7 @@ jobs:
           echo "--- 回读校验 ---"
           echo "device = $(python3 "$PMB" config device)"
           echo "ui     = $(python3 "$PMB" config ui)"
+          echo "service_manager = $(python3 "$PMB" config service_manager)"
 
       - name: 7. 构建镜像（--split 生成独立的 boot / rootfs 镜像）
         run: |
